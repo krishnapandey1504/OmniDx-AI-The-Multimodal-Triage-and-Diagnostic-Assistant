@@ -1,0 +1,8 @@
+{
+  "name": "Copy of OmniDx-AI",
+  "description": "A multimodal triage and diagnostic assistant processing text, images, and video to provide diagnostic hypotheses.",
+  "requestFramePermissions": [
+    "camera",
+    "microphone"
+  ]
+}
