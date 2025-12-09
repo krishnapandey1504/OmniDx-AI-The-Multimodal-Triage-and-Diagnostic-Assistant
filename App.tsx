@@ -1,18 +1,23 @@
-import React, { useState, useRef } from 'react';
-import { AppState, AnalysisResult } from './types';
+
+import React, { useState, useRef, useEffect } from 'react';
+import { AppState } from './types';
 import { analyzePatientData } from './services/geminiService';
 import DiagnosisCard from './components/DiagnosisCard';
 import { 
   Activity, 
-  UploadCloud, 
+  Upload, 
   FileText, 
   Image as ImageIcon, 
   Video, 
-  AlertTriangle,
+  AlertCircle,
   ArrowRight,
-  ShieldAlert,
+  ShieldCheck,
   Loader2,
-  X
+  X,
+  Stethoscope,
+  ChevronLeft,
+  Info,
+  Check
 } from 'lucide-react';
 
 const DemoText = `Patient History: 58-year-old male. Chronic smoker (30 pack-years).
@@ -21,6 +26,29 @@ Weight loss of 5kg in last 4 weeks.
 Fatigue and mild dyspnea on exertion. 
 No known allergies.
 Current Meds: Antihypertensives.`;
+
+// Toast Component
+const Toast = ({ message, type, onClose }: { message: string, type: 'error' | 'success' | 'info', onClose: () => void }) => {
+  useEffect(() => {
+    const timer = setTimeout(onClose, 3000);
+    return () => clearTimeout(timer);
+  }, [onClose]);
+
+  const bgColors = {
+    error: 'bg-status-error/10 border-status-error/20 text-status-error',
+    success: 'bg-status-success/10 border-status-success/20 text-status-success',
+    info: 'bg-primary-500/10 border-primary-500/20 text-primary-400',
+  };
+
+  return (
+    <div className={`fixed bottom-6 left-1/2 -translate-x-1/2 z-[100] animate-toast-in flex items-center gap-3 px-6 py-3 rounded-full border backdrop-blur-md shadow-lg ${bgColors[type]}`}>
+      {type === 'error' && <AlertCircle size={18} />}
+      {type === 'success' && <Check size={18} />}
+      {type === 'info' && <Info size={18} />}
+      <span className="text-sm font-medium">{message}</span>
+    </div>
+  );
+};
 
 function App() {
   const [state, setState] = useState<AppState>({
@@ -34,12 +62,16 @@ function App() {
     error: null,
   });
 
+  const [toast, setToast] = useState<{ message: string, type: 'error' | 'success' | 'info' } | null>(null);
   const [activeTab, setActiveTab] = useState<'inputs' | 'results'>('inputs');
   const [modalSource, setModalSource] = useState<'text' | 'image' | 'video' | null>(null);
 
-  // Refs for file inputs
   const imageInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
+
+  const showToast = (message: string, type: 'error' | 'success' | 'info' = 'info') => {
+    setToast({ message, type });
+  };
 
   const handleTextChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     setState(prev => ({ ...prev, textInput: e.target.value }));
@@ -50,6 +82,7 @@ function App() {
     if (file) {
       const url = URL.createObjectURL(file);
       setState(prev => ({ ...prev, imageFile: file, imagePreviewUrl: url }));
+      showToast("Image attached successfully", "success");
     }
   };
 
@@ -57,31 +90,30 @@ function App() {
     const file = e.target.files?.[0];
     if (file) {
       if (file.size > 20 * 1024 * 1024) {
-        alert("For this demo, please use video files smaller than 20MB.");
+        showToast("Video must be under 20MB", "error");
         return;
       }
       const url = URL.createObjectURL(file);
       setState(prev => ({ ...prev, videoFile: file, videoPreviewUrl: url }));
+      showToast("Video attached successfully", "success");
+    }
+  };
+
+  const removeAttachment = (type: 'image' | 'video') => {
+    if (type === 'image') {
+      setState(prev => ({ ...prev, imageFile: null, imagePreviewUrl: null }));
+    } else {
+      setState(prev => ({ ...prev, videoFile: null, videoPreviewUrl: null }));
     }
   };
 
   const loadDemoData = async () => {
     setState(prev => ({ ...prev, isAnalyzing: true }));
-    
-    // Load text
     const newText = DemoText;
-    
-    // Load placeholder image (simulating X-Ray)
-    // We fetch a real image to turn it into a File object for the service
-    const imgRes = await fetch('https://picsum.photos/seed/xray123/800/800?grayscale');
+    const imgRes = await fetch('https://picsum.photos/seed/lungxray/800/800?grayscale');
     const imgBlob = await imgRes.blob();
     const imgFile = new File([imgBlob], "demo_xray.jpg", { type: "image/jpeg" });
     const imgUrl = URL.createObjectURL(imgFile);
-
-    // No actual video file for demo automated load due to complexity, but we set the preview
-    // In a real scenario we'd fetch a small mp4. 
-    // We will just skip the video file object for the "Auto Load" but set the text
-    // The user can still upload a video manually if they want, or we proceed without it.
     
     setState(prev => ({
       ...prev,
@@ -90,11 +122,14 @@ function App() {
       imagePreviewUrl: imgUrl,
       isAnalyzing: false
     }));
+    showToast("Demo case loaded", "info");
   };
 
   const handleAnalyze = async () => {
-    if (!state.textInput && !state.imageFile && !state.videoFile) {
-      setState(prev => ({ ...prev, error: "Please provide at least one input." }));
+    // MANDATORY FIELD VALIDATION
+    if (!state.textInput.trim()) {
+      showToast("Clinical history is mandatory", "error");
+      // Focus effect or shake animation could be added here
       return;
     }
 
@@ -106,6 +141,7 @@ function App() {
       setActiveTab('results');
     } catch (err: any) {
       setState(prev => ({ ...prev, error: err.message, isAnalyzing: false }));
+      showToast(err.message || "Analysis failed", "error");
     }
   };
 
@@ -115,205 +151,239 @@ function App() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 pb-20">
+    <div className="min-h-screen bg-background flex flex-col">
       
-      {/* Navigation / Header */}
-      <nav className="sticky top-0 z-50 bg-white border-b border-slate-200 shadow-sm">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex justify-between h-16">
-            <div className="flex items-center gap-2">
-              <div className="bg-medical-600 p-2 rounded-lg">
-                <Activity className="text-white h-6 w-6" />
-              </div>
-              <span className="font-bold text-xl tracking-tight text-slate-800">OmniDx<span className="text-medical-500">-AI</span></span>
-            </div>
-            <div className="flex items-center gap-4">
-               {activeTab === 'results' && (
-                 <button 
-                   onClick={resetAnalysis}
-                   className="text-sm font-medium text-slate-600 hover:text-medical-600 transition-colors"
-                 >
-                   New Analysis
-                 </button>
-               )}
-            </div>
-          </div>
-        </div>
-      </nav>
+      {/* Toast Notification */}
+      {toast && (
+        <Toast 
+          message={toast.message} 
+          type={toast.type} 
+          onClose={() => setToast(null)} 
+        />
+      )}
 
-      {/* Safety Banner */}
-      <div className="bg-medical-50 border-b border-medical-100">
-        <div className="max-w-7xl mx-auto px-4 py-3 sm:px-6 lg:px-8 flex items-start sm:items-center gap-3">
-          <ShieldAlert className="h-5 w-5 text-medical-600 shrink-0 mt-0.5 sm:mt-0" />
-          <p className="text-sm text-medical-900">
-            <strong>Disclaimer:</strong> OmniDx-AI provides a preliminary, AI-generated hypothesis for Triage purposes only. 
-            It is not a substitute for professional human medical diagnosis. Always verify results with a qualified physician.
-          </p>
+      {/* Header */}
+      <header className="sticky top-0 z-40 bg-background/80 backdrop-blur-md border-b border-white/5">
+        <div className="max-w-5xl mx-auto px-4 h-16 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+             <div className="bg-primary-500/10 p-2 rounded-xl text-primary-500">
+               <Activity size={20} />
+             </div>
+             <span className="text-lg font-display font-semibold tracking-tight text-white">
+               OmniDx
+             </span>
+          </div>
+          {activeTab === 'results' && (
+            <button 
+              onClick={resetAnalysis}
+              className="text-sm font-medium text-slate-400 hover:text-white transition-colors flex items-center gap-2"
+            >
+              <ChevronLeft size={16} /> Back to Inputs
+            </button>
+          )}
+        </div>
+      </header>
+
+      {/* Disclaimer */}
+      <div className="bg-surfaceHighlight/50 border-b border-white/5">
+        <div className="max-w-5xl mx-auto px-4 py-2 flex items-center justify-center gap-2 text-xs text-slate-400">
+          <ShieldCheck className="h-3 w-3 text-primary-500" />
+          <span>For investigational triage use only. Not a substitute for professional diagnosis.</span>
         </div>
       </div>
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      <main className="flex-1 w-full max-w-5xl mx-auto px-4 py-8">
         
-        {state.error && (
-          <div className="mb-6 bg-red-50 border border-red-200 rounded-lg p-4 flex items-center gap-3">
-            <AlertTriangle className="text-red-500 h-5 w-5" />
-            <p className="text-red-700 font-medium">{state.error}</p>
-          </div>
-        )}
-
         {/* LOADING STATE */}
         {state.isAnalyzing && (
-          <div className="fixed inset-0 bg-white/80 backdrop-blur-sm z-50 flex flex-col items-center justify-center">
-            <div className="relative">
-              <div className="absolute inset-0 bg-medical-500 blur-xl opacity-20 rounded-full animate-pulse"></div>
-              <Loader2 className="h-16 w-16 text-medical-600 animate-spin relative z-10" />
-            </div>
-            <h2 className="mt-6 text-2xl font-bold text-slate-800">Synthesizing Multimodal Data</h2>
-            <p className="text-slate-500 mt-2">Correlating EHR, Imaging, and Video inputs...</p>
+          <div className="fixed inset-0 bg-background/90 z-50 flex flex-col items-center justify-center backdrop-blur-sm animate-fade-in">
+             <div className="relative">
+               <div className="absolute inset-0 bg-primary-500/20 blur-xl rounded-full"></div>
+               <Loader2 className="h-12 w-12 text-primary-500 animate-spin relative z-10" />
+             </div>
+             <h2 className="mt-6 text-xl font-medium text-white">Analyzing Patient Data</h2>
+             <p className="text-slate-400 text-sm mt-2">Correlating text, imaging, and observation...</p>
           </div>
         )}
 
         {/* INPUTS VIEW */}
         {activeTab === 'inputs' && !state.isAnalyzing && (
-          <div className="animate-fade-in">
-            <div className="flex justify-between items-end mb-6">
+          <div className="animate-slide-up space-y-8 pb-24">
+            
+            <div className="flex justify-between items-end">
               <div>
-                <h1 className="text-3xl font-bold text-slate-900">Triage Input Console</h1>
-                <p className="text-slate-500 mt-1">Upload patient data across multiple modalities for comprehensive synthesis.</p>
+                <h1 className="text-3xl font-display font-semibold text-white mb-2">New Triage Case</h1>
+                <p className="text-slate-400">Enter patient details and attach available media.</p>
               </div>
               <button 
                 onClick={loadDemoData}
-                className="text-sm text-medical-600 hover:bg-medical-50 px-3 py-1.5 rounded-md transition-colors font-medium border border-medical-200"
+                className="text-xs font-medium text-primary-400 hover:text-primary-300 px-3 py-1.5 bg-primary-500/10 rounded-full transition-colors"
               >
-                Load Demo Case
+                Autofill Demo Data
               </button>
             </div>
 
-            <div className="grid lg:grid-cols-3 gap-6">
+            <div className="grid md:grid-cols-12 gap-6">
               
-              {/* Text Input */}
-              <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-6 flex flex-col h-full">
-                <div className="flex items-center gap-2 mb-4 text-slate-700">
-                  <FileText className="h-5 w-5" />
-                  <h3 className="font-semibold">Clinical Notes / EHR</h3>
-                </div>
-                <textarea
-                  className="flex-1 w-full bg-slate-50 border border-slate-200 rounded-lg p-4 text-sm focus:ring-2 focus:ring-medical-500 focus:outline-none resize-none"
-                  placeholder="Paste patient history, symptoms, vitals, or lab notes here..."
-                  value={state.textInput}
-                  onChange={handleTextChange}
-                  rows={10}
-                />
-              </div>
-
-              {/* Image Input */}
-              <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-6 flex flex-col h-full">
-                 <div className="flex items-center gap-2 mb-4 text-slate-700">
-                  <ImageIcon className="h-5 w-5" />
-                  <h3 className="font-semibold">Medical Imaging</h3>
-                </div>
-                <div 
-                  className={`flex-1 border-2 border-dashed rounded-lg flex flex-col items-center justify-center p-4 transition-colors relative overflow-hidden ${
-                    state.imagePreviewUrl ? 'border-medical-500 bg-slate-900' : 'border-slate-300 hover:bg-slate-50'
-                  }`}
-                  onClick={() => imageInputRef.current?.click()}
-                >
-                  {state.imagePreviewUrl ? (
-                    <>
-                      <img src={state.imagePreviewUrl} alt="Preview" className="absolute inset-0 w-full h-full object-contain" />
-                      <div className="absolute inset-0 bg-black/40 hover:bg-black/20 transition-colors flex items-center justify-center opacity-0 hover:opacity-100 cursor-pointer">
-                        <span className="text-white font-medium bg-black/50 px-3 py-1 rounded-full">Change Image</span>
+              {/* Left Column: Text (Mandatory) */}
+              <div className="md:col-span-7 space-y-6">
+                <div className="bg-surface rounded-3xl p-6 shadow-soft border border-white/5">
+                  <div className="flex items-center justify-between mb-4">
+                    <div className="flex items-center gap-3">
+                      <div className="p-2 bg-background rounded-lg text-slate-300">
+                        <FileText size={20} />
                       </div>
-                    </>
-                  ) : (
-                    <div className="text-center cursor-pointer">
-                      <div className="w-12 h-12 bg-blue-50 text-blue-500 rounded-full flex items-center justify-center mx-auto mb-3">
-                        <UploadCloud size={24} />
-                      </div>
-                      <p className="text-sm font-medium text-slate-700">Click to upload X-ray/MRI</p>
-                      <p className="text-xs text-slate-400 mt-1">JPEG, PNG supported</p>
+                      <h3 className="font-medium text-white">Clinical History <span className="text-status-error">*</span></h3>
                     </div>
-                  )}
-                  <input 
-                    type="file" 
-                    ref={imageInputRef} 
-                    className="hidden" 
-                    accept="image/*"
-                    onChange={handleImageUpload} 
+                    {state.textInput.trim().length > 0 && <Check size={16} className="text-status-success" />}
+                  </div>
+                  
+                  <textarea
+                    className="w-full h-80 bg-background border border-white/5 rounded-2xl p-4 text-base text-slate-200 placeholder:text-slate-600 focus:ring-2 focus:ring-primary-500/50 focus:border-transparent outline-none resize-none transition-all leading-relaxed"
+                    placeholder="Enter patient symptoms, history, medication, and vitals..."
+                    value={state.textInput}
+                    onChange={handleTextChange}
                   />
+                  <div className="flex justify-between mt-3 px-1">
+                    <span className="text-xs text-slate-500">Required for analysis</span>
+                    <span className="text-xs text-slate-500">{state.textInput.length} chars</span>
+                  </div>
                 </div>
               </div>
 
-              {/* Video Input */}
-              <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-6 flex flex-col h-full">
-                 <div className="flex items-center gap-2 mb-4 text-slate-700">
-                  <Video className="h-5 w-5" />
-                  <h3 className="font-semibold">Patient Video/Audio</h3>
-                </div>
-                <div 
-                  className={`flex-1 border-2 border-dashed rounded-lg flex flex-col items-center justify-center p-4 transition-colors relative overflow-hidden ${
-                    state.videoPreviewUrl ? 'border-medical-500 bg-slate-900' : 'border-slate-300 hover:bg-slate-50'
-                  }`}
-                  onClick={() => videoInputRef.current?.click()}
-                >
-                  {state.videoPreviewUrl ? (
-                    <video 
-                      src={state.videoPreviewUrl} 
-                      className="absolute inset-0 w-full h-full object-cover" 
-                      controls={false}
-                    />
-                  ) : (
-                    <div className="text-center cursor-pointer">
-                      <div className="w-12 h-12 bg-purple-50 text-purple-500 rounded-full flex items-center justify-center mx-auto mb-3">
-                        <UploadCloud size={24} />
+              {/* Right Column: Media (Optional) */}
+              <div className="md:col-span-5 space-y-6">
+                
+                {/* Image Upload */}
+                <div className="bg-surface rounded-3xl p-6 shadow-soft border border-white/5 h-[calc(50%-12px)] flex flex-col">
+                  <div className="flex items-center justify-between mb-4">
+                     <div className="flex items-center gap-3">
+                        <div className="p-2 bg-background rounded-lg text-slate-300">
+                          <ImageIcon size={20} />
+                        </div>
+                        <h3 className="font-medium text-white">Imaging</h3>
+                     </div>
+                     <span className="text-xs bg-white/5 px-2 py-1 rounded text-slate-400">Optional</span>
+                  </div>
+
+                  <div className="flex-1 relative">
+                    {state.imagePreviewUrl ? (
+                       <div className="relative h-full w-full rounded-2xl overflow-hidden group border border-white/10">
+                         <img src={state.imagePreviewUrl} alt="Preview" className="w-full h-full object-cover" />
+                         <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2 backdrop-blur-sm">
+                            <button 
+                              onClick={() => removeAttachment('image')}
+                              className="p-2 bg-white/10 hover:bg-red-500/20 text-white rounded-full transition-colors"
+                            >
+                              <X size={20} />
+                            </button>
+                         </div>
+                       </div>
+                    ) : (
+                      <div 
+                        onClick={() => imageInputRef.current?.click()}
+                        className="h-full border border-dashed border-white/10 rounded-2xl flex flex-col items-center justify-center cursor-pointer hover:bg-white/5 hover:border-primary-500/30 transition-all group"
+                      >
+                         <div className="w-12 h-12 rounded-full bg-background flex items-center justify-center text-slate-500 group-hover:text-primary-400 group-hover:scale-110 transition-all mb-3">
+                           <Upload size={20} />
+                         </div>
+                         <p className="text-sm text-slate-400">Add X-Ray / Scan</p>
                       </div>
-                      <p className="text-sm font-medium text-slate-700">Upload Patient Observation</p>
-                      <p className="text-xs text-slate-400 mt-1">MP4, WebM (Max 20MB)</p>
-                    </div>
-                  )}
-                  <input 
-                    type="file" 
-                    ref={videoInputRef} 
-                    className="hidden" 
-                    accept="video/*"
-                    onChange={handleVideoUpload} 
-                  />
+                    )}
+                    <input type="file" ref={imageInputRef} className="hidden" accept="image/*" onChange={handleImageUpload} />
+                  </div>
                 </div>
+
+                {/* Video Upload */}
+                <div className="bg-surface rounded-3xl p-6 shadow-soft border border-white/5 h-[calc(50%-12px)] flex flex-col">
+                  <div className="flex items-center justify-between mb-4">
+                     <div className="flex items-center gap-3">
+                        <div className="p-2 bg-background rounded-lg text-slate-300">
+                          <Video size={20} />
+                        </div>
+                        <h3 className="font-medium text-white">Observation</h3>
+                     </div>
+                     <span className="text-xs bg-white/5 px-2 py-1 rounded text-slate-400">Optional</span>
+                  </div>
+
+                  <div className="flex-1 relative">
+                    {state.videoPreviewUrl ? (
+                       <div className="relative h-full w-full rounded-2xl overflow-hidden group border border-white/10">
+                         <video src={state.videoPreviewUrl} className="w-full h-full object-cover" />
+                         <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2 backdrop-blur-sm">
+                            <button 
+                              onClick={() => removeAttachment('video')}
+                              className="p-2 bg-white/10 hover:bg-red-500/20 text-white rounded-full transition-colors"
+                            >
+                              <X size={20} />
+                            </button>
+                         </div>
+                       </div>
+                    ) : (
+                      <div 
+                        onClick={() => videoInputRef.current?.click()}
+                        className="h-full border border-dashed border-white/10 rounded-2xl flex flex-col items-center justify-center cursor-pointer hover:bg-white/5 hover:border-accent-indigo/30 transition-all group"
+                      >
+                         <div className="w-12 h-12 rounded-full bg-background flex items-center justify-center text-slate-500 group-hover:text-accent-indigo group-hover:scale-110 transition-all mb-3">
+                           <Upload size={20} />
+                         </div>
+                         <p className="text-sm text-slate-400">Add Clip</p>
+                      </div>
+                    )}
+                    <input type="file" ref={videoInputRef} className="hidden" accept="video/*" onChange={handleVideoUpload} />
+                  </div>
+                </div>
+
               </div>
             </div>
 
-            <div className="mt-8 flex justify-center">
-              <button
-                onClick={handleAnalyze}
-                disabled={!state.textInput && !state.imageFile && !state.videoFile}
-                className="bg-medical-600 hover:bg-medical-700 text-white font-bold py-4 px-12 rounded-full shadow-lg hover:shadow-xl transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-3 text-lg"
-              >
-                Initialize OmniDx Analysis
-                <ArrowRight size={20} />
-              </button>
+            {/* Bottom Action Bar */}
+            <div className="fixed bottom-0 left-0 right-0 p-6 bg-gradient-to-t from-background via-background to-transparent z-30">
+               <div className="max-w-5xl mx-auto flex justify-end">
+                  <button
+                    onClick={handleAnalyze}
+                    className="bg-primary-600 hover:bg-primary-500 text-white rounded-full px-8 py-4 font-semibold text-lg shadow-lg hover:shadow-primary-500/25 transition-all flex items-center gap-3 active:scale-95"
+                  >
+                    Generate Diagnosis
+                    <ArrowRight size={20} />
+                  </button>
+               </div>
             </div>
+
           </div>
         )}
 
         {/* RESULTS VIEW */}
         {activeTab === 'results' && state.result && (
-          <div className="animate-fade-in space-y-8">
+          <div className="animate-slide-up space-y-8 pb-20">
             
-            {/* 1. Multimodal Synthesis Summary */}
-            <section className="bg-white rounded-xl p-6 shadow-sm border border-slate-200">
-              <h2 className="text-sm font-bold text-medical-600 uppercase tracking-wide mb-3">Multimodal Synthesis Summary</h2>
-              <p className="text-slate-800 text-lg leading-relaxed">
-                {state.result.synthesisSummary}
-              </p>
-            </section>
+            {/* Header Result */}
+            <div className="flex items-center gap-4">
+              <div className="w-12 h-12 rounded-full bg-primary-500/10 flex items-center justify-center text-primary-500">
+                <Stethoscope size={24} />
+              </div>
+              <div>
+                <h1 className="text-2xl font-display font-semibold text-white">Diagnostic Report</h1>
+                <p className="text-slate-400 text-sm">Generated {new Date().toLocaleDateString()} • OmniDx AI</p>
+              </div>
+            </div>
 
-            {/* 2. Top Hypotheses */}
-            <section>
-              <h2 className="text-2xl font-bold text-slate-900 mb-4 flex items-center gap-2">
-                <Activity className="text-medical-600" />
-                Diagnostic Hypotheses
-              </h2>
-              <div className="space-y-4">
+            {/* Synthesis Card */}
+            <div className="bg-surface p-8 rounded-3xl border border-white/5 relative overflow-hidden">
+               <div className="absolute top-0 right-0 p-8 opacity-5 text-white pointer-events-none">
+                 <Activity size={100} />
+               </div>
+               <h3 className="text-sm font-semibold text-primary-400 uppercase tracking-wider mb-3">Synthesis Summary</h3>
+               <p className="text-lg text-slate-200 leading-relaxed font-light">
+                 {state.result.synthesisSummary}
+               </p>
+            </div>
+
+            <div className="grid lg:grid-cols-12 gap-8">
+              
+              {/* Main List - Hypotheses */}
+              <div className="lg:col-span-8 space-y-5">
+                <h3 className="text-lg font-semibold text-white">Top Hypotheses</h3>
                 {state.result.hypotheses.map((h, idx) => (
                   <DiagnosisCard 
                     key={idx} 
@@ -323,52 +393,65 @@ function App() {
                   />
                 ))}
               </div>
-            </section>
 
-            {/* 3. Actionable Recommendations */}
-            <section className="bg-slate-800 text-white rounded-xl p-8 shadow-lg">
-               <h2 className="text-xl font-bold mb-6 border-b border-slate-600 pb-4">Recommended Clinical Actions</h2>
-               <div className="grid md:grid-cols-3 gap-6">
-                 {state.result.nextSteps.map((step, idx) => (
-                   <div key={idx} className="bg-slate-700/50 p-4 rounded-lg border border-slate-600">
-                     <div className="text-medical-400 font-bold text-4xl opacity-20 mb-2">0{idx + 1}</div>
-                     <p className="font-medium text-lg">{step}</p>
-                   </div>
-                 ))}
-               </div>
-            </section>
+              {/* Sidebar - Recommendations */}
+              <div className="lg:col-span-4">
+                <div className="bg-surface rounded-3xl p-6 border border-white/5 sticky top-24">
+                  <h3 className="font-semibold text-white mb-6 flex items-center gap-2">
+                    <Activity size={18} className="text-accent-teal" />
+                    Recommended Protocol
+                  </h3>
+                  
+                  <div className="space-y-4">
+                     {state.result.nextSteps.map((step, idx) => (
+                       <div key={idx} className="flex gap-4">
+                         <div className="flex-shrink-0 w-6 h-6 rounded-full bg-white/5 flex items-center justify-center text-xs font-mono text-slate-400 border border-white/10 mt-0.5">
+                           {idx + 1}
+                         </div>
+                         <p className="text-sm text-slate-300 leading-relaxed">{step}</p>
+                       </div>
+                     ))}
+                  </div>
+
+                  <div className="mt-8 pt-6 border-t border-white/5">
+                    <button className="w-full py-3 rounded-xl bg-white/5 hover:bg-white/10 text-sm font-medium text-white transition-colors border border-white/5">
+                      Export Report (PDF)
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
 
           </div>
         )}
       </main>
 
-      {/* MODAL FOR EVIDENCE VIEWING */}
+      {/* Media Modal */}
       {modalSource && (
-        <div className="fixed inset-0 z-[100] bg-black/90 flex flex-col p-4 animate-fade-in">
-          <div className="flex justify-end mb-4">
-            <button onClick={() => setModalSource(null)} className="text-white hover:text-slate-300 p-2">
-              <X size={32} />
+        <div className="fixed inset-0 z-[100] bg-black/90 backdrop-blur-xl flex flex-col animate-fade-in p-4">
+          <div className="w-full flex justify-end max-w-7xl mx-auto mb-4">
+            <button 
+              onClick={() => setModalSource(null)} 
+              className="p-3 bg-white/10 rounded-full hover:bg-white/20 transition-colors text-white"
+            >
+              <X size={24} />
             </button>
           </div>
-          <div className="flex-1 flex items-center justify-center overflow-hidden">
-            {modalSource === 'image' && state.imagePreviewUrl ? (
-              <img src={state.imagePreviewUrl} alt="Evidence" className="max-h-full max-w-full object-contain rounded-lg" />
-            ) : modalSource === 'image' ? (
-              <div className="text-white text-xl">No image loaded</div>
-            ) : null}
-
-            {modalSource === 'video' && state.videoPreviewUrl ? (
-              <video src={state.videoPreviewUrl} controls autoPlay className="max-h-full max-w-full rounded-lg" />
-            ) : modalSource === 'video' ? (
-              <div className="text-white text-xl">No video loaded</div>
-            ) : null}
-
-            {modalSource === 'text' && (
-              <div className="bg-white rounded-lg p-8 max-w-2xl w-full max-h-full overflow-y-auto">
-                <h3 className="font-bold text-xl mb-4 text-slate-900 border-b pb-2">Source Text</h3>
-                <pre className="whitespace-pre-wrap font-sans text-slate-700">{state.textInput || "No text provided."}</pre>
-              </div>
-            )}
+          <div className="flex-1 flex items-center justify-center overflow-auto">
+             {modalSource === 'image' && state.imagePreviewUrl && (
+               <img src={state.imagePreviewUrl} alt="Source" className="max-h-[85vh] max-w-full rounded-lg shadow-2xl" />
+             )}
+             {modalSource === 'video' && state.videoPreviewUrl && (
+               <video src={state.videoPreviewUrl} controls autoPlay className="max-h-[85vh] max-w-full rounded-lg shadow-2xl" />
+             )}
+             {modalSource === 'text' && (
+               <div className="bg-surface max-w-2xl w-full p-8 rounded-3xl border border-white/10 shadow-2xl">
+                 <h3 className="text-xl font-bold text-white mb-4">Clinical Text Source</h3>
+                 <div className="prose prose-invert prose-sm max-h-[60vh] overflow-y-auto pr-2">
+                    <p className="whitespace-pre-wrap text-slate-300">{state.textInput}</p>
+                 </div>
+               </div>
+             )}
           </div>
         </div>
       )}
